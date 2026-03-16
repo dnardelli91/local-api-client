@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Local API Client</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', monospace; background: #1a1a2e; color: #eee; height: 100vh; display: flex; }
+        
+        .sidebar { width: 280px; background: #16213e; padding: 20px; border-right: 1px solid #0f3460; display: flex; flex-direction: column; }
+        .sidebar h2 { font-size: 18px; margin-bottom: 15px; color: #e94560; }
+        
+        .request-list { flex: 1; overflow-y: auto; }
+        .request-item { padding: 10px; margin-bottom: 8px; background: #0f3460; border-radius: 6px; cursor: pointer; transition: 0.2s; }
+        .request-item:hover { background: #1a4a7a; }
+        .request-item .method { font-weight: bold; margin-right: 8px; }
+        .request-item .method.GET { color: #4ade80; }
+        .request-item .method.POST { color: #fbbf24; }
+        .request-item .method.PUT { color: #60a5fa; }
+        .request-item .method.DELETE { color: #f87171; }
+        
+        .main { flex: 1; padding: 20px; display: flex; flex-direction: column; overflow: hidden; }
+        .toolbar { display: flex; gap: 10px; margin-bottom: 15px; align-items: center; }
+        .toolbar select { padding: 8px; background: #0f3460; color: #fff; border: 1px solid #1a4a7a; border-radius: 4px; }
+        
+        .request-form { background: #16213e; padding: 15px; border-radius: 8px; margin-bottom: 15px; }
+        .request-form input, .request-form textarea { width: 100%; padding: 10px; margin-bottom: 10px; background: #0f3460; color: #fff; border: 1px solid #1a4a7a; border-radius: 4px; }
+        .request-form .url-row { display: flex; gap: 10px; }
+        .request-form select { padding: 10px; background: #0f3460; color: #fff; border: 1px solid #1a4a7a; border-radius: 4px; }
+        .request-form button { padding: 10px 20px; background: #e94560; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+        .request-form button:hover { background: #d63d56; }
+        
+        .response { flex: 1; background: #16213e; padding: 15px; border-radius: 8px; overflow-y: auto; }
+        .response h3 { margin-bottom: 10px; color: #e94560; }
+        .response .status { display: inline-block; padding: 4px 10px; border-radius: 4px; margin-right: 10px; font-weight: bold; }
+        .response .status.success { background: #166534; color: #4ade80; }
+        .response .status.error { background: #991b1b; color: #f87171; }
+        .response pre { background: #0f3460; padding: 15px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
+        
+        .add-btn { padding: 10px; background: #0f3460; border: 1px dashed #1a4a7a; color: #888; cursor: pointer; text-align: center; border-radius: 6px; }
+        .add-btn:hover { border-color: #e94560; color: #e94560; }
+        
+        .headers-editor { margin-top: 10px; }
+        .headers-editor textarea { height: 80px; font-family: monospace; font-size: 12px; }
+    </style>
+</head>
+<body>
+    <div class="sidebar">
+        <h2>📋 Requests</h2>
+        <div class="request-list" id="requestList"></div>
+        <button class="add-btn" onclick="addNewRequest()">+ New Request</button>
+    </div>
+    
+    <div class="main">
+        <div class="toolbar">
+            <label>Environment:</label>
+            <select id="envSelect" onchange="loadEnvVars()"></select>
+            <button onclick="showEnvModal()" style="padding: 5px 10px; background: #0f3460; color: #fff; border: 1px solid #1a4a7a; border-radius: 4px; cursor: pointer;">⚙️</button>
+        </div>
+        
+        <div class="request-form">
+            <div class="url-row">
+                <select id="method" style="width: 100px;">
+                    <option>GET</option>
+                    <option>POST</option>
+                    <option>PUT</option>
+                    <option>DELETE</option>
+                </select>
+                <input type="text" id="url" placeholder="Enter URL (use {{variable}} for env vars)">
+                <button onclick="sendRequest()">Send</button>
+            </div>
+            <div class="headers-editor">
+                <textarea id="headers" placeholder='Headers (JSON format: {"Content-Type": "application/json"})'></textarea>
+            </div>
+            <textarea id="body" placeholder="Request body (for POST/PUT)" style="height: 80px;"></textarea>
+            <input type="text" id="name" placeholder="Request name">
+            <button onclick="saveRequest()" style="background: #0f3460;">💾 Save Request</button>
+        </div>
+        
+        <div class="response" id="response">
+            <h3>Response</h3>
+            <p style="color: #666;">Send a request to see the response here.</p>
+        </div>
+    </div>
+    
+    <script>
+        let requests = {{ requests | tojson }};
+        let environments = {{ environments | tojson }};
+        let currentRequest = null;
+        
+        function renderRequests() {
+            const list = document.getElementById('requestList');
+            list.innerHTML = requests.map((req, idx) => `
+                <div class="request-item" onclick="loadRequest(${idx})">
+                    <span class="method ${req.method}">${req.method}</span>
+                    <span>${req.name || req.url}</span>
+                </div>
+            `).join('');
+        }
+        
+        function renderEnvs() {
+            const select = document.getElementById('envSelect');
+            select.innerHTML = Object.keys(environments).map(name => 
+                `<option value="${name}">${name}</option>`
+            ).join('');
+        }
+        
+        function loadRequest(idx) {
+            currentRequest = idx;
+            const req = requests[idx];
+            document.getElementById('method').value = req.method;
+            document.getElementById('url').value = req.url;
+            document.getElementById('headers').value = JSON.stringify(req.headers || {}, null, 2);
+            document.getElementById('body').value = req.body || '';
+            document.getElementById('name').value = req.name || '';
+        }
+        
+        function addNewRequest() {
+            currentRequest = null;
+            document.getElementById('method').value = 'GET';
+            document.getElementById('url').value = '';
+            document.getElementById('headers').value = '{}';
+            document.getElementById('body').value = '';
+            document.getElementById('name').value = '';
+        }
+        
+        function saveRequest() {
+            const req = {
+                method: document.getElementById('method').value,
+                url: document.getElementById('url').value,
+                headers: JSON.parse(document.getElementById('headers').value || '{}'),
+                body: document.getElementById('body').value,
+                name: document.getElementById('name').value
+            };
+            
+            if (currentRequest !== null) {
+                requests[currentRequest] = req;
+            } else {
+                requests.push(req);
+                currentRequest = requests.length - 1;
+            }
+            
+            fetch('/api/requests', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(req)
+            }).then(() => renderRequests());
+        }
+        
+        function sendRequest() {
+            const envName = document.getElementById('envSelect').value;
+            const req = {
+                method: document.getElementById('method').value,
+                url: document.getElementById('url').value,
+                headers: JSON.parse(document.getElementById('headers').value || '{}'),
+                body: document.getElementById('body').value
+            };
+            
+            const responseDiv = document.getElementById('response');
+            responseDiv.innerHTML = '<p>Loading...</p>';
+            
+            fetch('/api/execute', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({request: req, environment: envName})
+            })
+            .then(r => r.json())
+            .then(data => {
+                if (data.error) {
+                    responseDiv.innerHTML = `<h3>Response</h3><span class="status error">Error</span><pre>${data.error}</pre>`;
+                } else {
+                    const statusClass = data.status < 400 ? 'success' : 'error';
+                    responseDiv.innerHTML = `
+                        <h3>Response</h3>
+                        <span class="status ${statusClass}">${data.status}</span>
+                        <span>${data.time.toFixed(3)}s</span>
+                        <pre>${data.body}</pre>
+                    `;
+                }
+            });
+        }
+        
+        function showEnvModal() {
+            const envName = prompt('Environment name:');
+            if (!envName) return;
+            const varsStr = prompt('Variables (JSON format):', '{}');
+            try {
+                const vars = JSON.parse(varsStr);
+                fetch('/api/environments', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({name: envName, vars})
+                }).then(() => {
+                    environments[envName] = vars;
+                    renderEnvs();
+                });
+            } catch (e) {
+                alert('Invalid JSON');
+            }
+        }
+        
+        function loadEnvVars() {}
+        
+        renderRequests();
+        renderEnvs();
+    </script>
+</body>
+</html>
